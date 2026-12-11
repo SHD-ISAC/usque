@@ -2,12 +2,14 @@ package internal
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,11 @@ type SOCKS5Config struct {
 	Logger     *log.Logger
 }
 
+type pendingUDPAssociation struct {
+	ch  chan byte
+	src string
+}
+
 // SOCKS5Server wraps txthinking/socks5; DialTCP/DialUDP are package globals (last NewSOCKS5Server wins).
 type SOCKS5Server struct {
 	cfg    SOCKS5Config
@@ -38,6 +45,13 @@ type SOCKS5Server struct {
 	// Serialize creation/retirement for one UDP source without a global dial
 	// lock. A striped lock also bounds memory under untrusted source churn.
 	udpSources [64]sync.Mutex
+
+	pendingMu  sync.Mutex
+	pendingUDP map[string][]*pendingUDPAssociation
+
+	connsMu sync.Mutex
+	conns   map[net.Conn]struct{}
+	closed  bool
 }
 
 func (s *SOCKS5Server) udpSourceLock(src string) *sync.Mutex {
@@ -68,6 +82,141 @@ func (s *SOCKS5Server) closeUDPAssociation(srv *socks5.Server, src string, ch ch
 	}
 }
 
+const maxPendingUDPAssociationsPerIP = 256
+
+func normalizedClientIP(addr net.Addr) string {
+	var ip net.IP
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		ip = a.IP
+	case *net.UDPAddr:
+		ip = a.IP
+	default:
+		return ""
+	}
+	parsed, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return ""
+	}
+	return parsed.Unmap().String()
+}
+
+func isZeroUDPAssociateRequest(r *socks5.Request) bool {
+	if r == nil || len(r.DstPort) != 2 || binary.BigEndian.Uint16(r.DstPort) != 0 {
+		return false
+	}
+	switch r.Atyp {
+	case socks5.ATYPIPv4, socks5.ATYPIPv6:
+		addr, ok := netip.AddrFromSlice(r.DstAddr)
+		return ok && addr.Unmap().IsUnspecified()
+	default:
+		return false
+	}
+}
+
+func (s *SOCKS5Server) addPendingUDPAssociation(clientIP string, assoc *pendingUDPAssociation) error {
+	if clientIP == "" {
+		return fmt.Errorf("missing client IP for zero-source UDP association")
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if len(s.pendingUDP[clientIP]) >= maxPendingUDPAssociationsPerIP {
+		return fmt.Errorf("too many pending zero-source UDP associations for %s", clientIP)
+	}
+	s.pendingUDP[clientIP] = append(s.pendingUDP[clientIP], assoc)
+	return nil
+}
+
+// removePendingUDPAssociation keeps lock ordering strictly pendingMu before
+// udpSourceLock by releasing pendingMu prior to closing a claimed association.
+func (s *SOCKS5Server) removePendingUDPAssociation(srv *socks5.Server, clientIP string, assoc *pendingUDPAssociation) {
+	s.pendingMu.Lock()
+	claimedSrc := assoc.src
+	if claimedSrc == "" {
+		queue := s.pendingUDP[clientIP]
+		for i, candidate := range queue {
+			if candidate == assoc {
+				queue = append(queue[:i], queue[i+1:]...)
+				break
+			}
+		}
+		if len(queue) == 0 {
+			delete(s.pendingUDP, clientIP)
+		} else {
+			s.pendingUDP[clientIP] = queue
+		}
+		close(assoc.ch)
+		s.pendingMu.Unlock()
+		return
+	}
+	s.pendingMu.Unlock()
+	s.closeUDPAssociation(srv, claimedSrc, assoc.ch)
+}
+
+// Caller must hold s.udpSourceLock(src); lock order is udpSourceLock -> pendingMu.
+func (s *SOCKS5Server) claimPendingUDPAssociation(srv *socks5.Server, addr *net.UDPAddr, src string) (chan byte, bool) {
+	clientIP := normalizedClientIP(addr)
+	if clientIP == "" {
+		return nil, false
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	queue := s.pendingUDP[clientIP]
+	if len(queue) == 0 {
+		return nil, false
+	}
+	assoc := queue[0]
+	if len(queue) == 1 {
+		delete(s.pendingUDP, clientIP)
+	} else {
+		s.pendingUDP[clientIP] = queue[1:]
+	}
+	assoc.src = src
+	srv.AssociatedUDP.Set(src, assoc.ch, -1)
+	return assoc.ch, true
+}
+
+func (s *SOCKS5Server) trackConn(c net.Conn) bool {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.conns == nil {
+		s.conns = make(map[net.Conn]struct{})
+	}
+	s.conns[c] = struct{}{}
+	return true
+}
+
+func (s *SOCKS5Server) untrackConn(c net.Conn) {
+	s.connsMu.Lock()
+	delete(s.conns, c)
+	s.connsMu.Unlock()
+}
+
+// Shutdown stops accepting new SOCKS5 connections, closes active client
+// connections so open UDP relays reclaim promptly, and shuts down listeners.
+func (s *SOCKS5Server) Shutdown() error {
+	if s == nil {
+		return nil
+	}
+	s.connsMu.Lock()
+	s.closed = true
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.connsMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	if s.server == nil {
+		return nil
+	}
+	return s.server.Shutdown()
+}
+
 func NewSOCKS5Server(cfg SOCKS5Config) (*SOCKS5Server, error) {
 	if cfg.DialTCP == nil {
 		if cfg.Resolver == nil {
@@ -94,7 +243,12 @@ func NewSOCKS5Server(cfg SOCKS5Config) (*SOCKS5Server, error) {
 		return nil, err
 	}
 
-	s := &SOCKS5Server{cfg: cfg, server: srv}
+	s := &SOCKS5Server{
+		cfg:        cfg,
+		server:     srv,
+		pendingUDP: make(map[string][]*pendingUDPAssociation),
+		conns:      make(map[net.Conn]struct{}),
+	}
 	if cfg.TCPOnly {
 		srv.SupportedCommands = []byte{socks5.CmdConnect}
 	}
@@ -155,6 +309,13 @@ func (s *SOCKS5Server) Start() error {
 // listenAndServe mirrors socks5.Server.ListenAndServe but the UDP relay uses
 // udpReadBufPool. Datagrams reference the buffer until UDPHandle returns.
 func (s *SOCKS5Server) listenAndServe() error {
+	s.connsMu.Lock()
+	closed := s.closed
+	s.connsMu.Unlock()
+	if closed {
+		return net.ErrClosed
+	}
+
 	srv := s.server
 	srv.Handle = socks5.Handler(s)
 
@@ -173,8 +334,15 @@ func (s *SOCKS5Server) listenAndServe() error {
 				if err != nil {
 					return err
 				}
+				if !s.trackConn(c) {
+					_ = c.Close()
+					continue
+				}
 				go func(c *net.TCPConn) {
-					defer func() { _ = c.Close() }()
+					defer func() {
+						s.untrackConn(c)
+						_ = c.Close()
+					}()
 					if err := srv.Negotiate(c); err != nil {
 						logSOCKSError("negotiation", c.RemoteAddr(), err)
 						return
@@ -340,6 +508,19 @@ func (s *SOCKS5Server) TCPHandle(srv *socks5.Server, c *net.TCPConn, r *socks5.R
 		return nil
 
 	case socks5.CmdUDP:
+		if isZeroUDPAssociateRequest(r) {
+			if _, err := r.UDP(c, c.LocalAddr()); err != nil {
+				return err
+			}
+			clientIP := normalizedClientIP(c.RemoteAddr())
+			assoc := &pendingUDPAssociation{ch: make(chan byte)}
+			if err := s.addPendingUDPAssociation(clientIP, assoc); err != nil {
+				return err
+			}
+			defer s.removePendingUDPAssociation(srv, clientIP, assoc)
+			_, _ = io.Copy(io.Discard, c)
+			return nil
+		}
 		caddr, err := r.UDP(c, c.LocalAddr())
 		if err != nil {
 			return err
@@ -412,9 +593,14 @@ func (s *SOCKS5Server) UDPHandle(srv *socks5.Server, addr *net.UDPAddr, d *socks
 	if srv.LimitUDP {
 		any, ok := srv.AssociatedUDP.Get(src)
 		if !ok {
-			return fmt.Errorf("udp address %s is not associated with tcp", src)
+			claimed, claimedOK := s.claimPendingUDPAssociation(srv, addr, src)
+			if !claimedOK {
+				return fmt.Errorf("udp address %s is not associated with tcp", src)
+			}
+			ch = claimed
+		} else {
+			ch = any.(chan byte)
 		}
-		ch = any.(chan byte)
 	}
 	send := func(ue *socks5.UDPExchange, data []byte) error {
 		select {

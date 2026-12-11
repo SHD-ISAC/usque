@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Diniboy1123/usque/api"
@@ -248,7 +250,10 @@ var socksCmd = &cobra.Command{
 		}
 		defer func() { _ = tunDev.Close() }()
 
-		go api.MaintainTunnel(context.Background(), api.MaintainTunnelConfig{
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		go api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
 			InitialPacketSize: initialPacketSize,
@@ -286,8 +291,14 @@ var socksCmd = &cobra.Command{
 			return
 		}
 
+		go func() {
+			<-ctx.Done()
+			log.Println("Shutting down SOCKS proxy...")
+			_ = server.Shutdown()
+		}()
+
 		log.Printf("SOCKS proxy listening on %s:%s", bindAddress, port)
-		if err := server.Start(); err != nil {
+		if err := server.Start(); err != nil && ctx.Err() == nil {
 			cmd.Printf("Failed to start SOCKS proxy: %v\n", err)
 			return
 		}

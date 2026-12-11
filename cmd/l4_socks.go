@@ -4,6 +4,9 @@ import (
 	"context"
 	"log"
 	"net"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Diniboy1123/usque/internal"
 	"github.com/spf13/cobra"
@@ -19,6 +22,10 @@ var l4SocksCmd = &cobra.Command{
 			cmd.Println(err)
 			return
 		}
+		defer func() { _ = proxy.Close() }()
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
 		addr := net.JoinHostPort(opts.bind, opts.port)
 		server, err := internal.NewSOCKS5Server(internal.SOCKS5Config{
@@ -36,8 +43,15 @@ var l4SocksCmd = &cobra.Command{
 			return
 		}
 
+		go func() {
+			<-ctx.Done()
+			log.Println("Shutting down L4 SOCKS proxy...")
+			_ = server.Shutdown()
+			_ = proxy.Close()
+		}()
+
 		log.Printf("L4 SOCKS proxy listening on %s", addr)
-		if err := server.Start(); err != nil {
+		if err := server.Start(); err != nil && ctx.Err() == nil {
 			cmd.Printf("Failed to start SOCKS proxy: %v\n", err)
 		}
 	},

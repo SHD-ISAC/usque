@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // Config represents the application configuration structure, containing essential details such as keys, endpoints, and access tokens.
@@ -54,28 +55,55 @@ func LoadConfig(configPath string) error {
 	return nil
 }
 
-// SaveConfig writes this application configuration to a prettified JSON file.
-// The config contains private key material and access tokens, so newly created
-// files are restricted to the current user.
+// SaveConfig writes this application configuration atomically to a prettified JSON file.
+// The config contains private key material and access tokens, so files are
+// written with 0600 permissions before replacing the target path.
 func (c *Config) SaveConfig(configPath string) error {
 	if c == nil {
 		return fmt.Errorf("cannot save nil config")
 	}
+	if configPath == "" {
+		return fmt.Errorf("config path must not be empty")
+	}
 
-	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	dir := filepath.Dir(configPath)
+	tmpFile, err := os.CreateTemp(dir, "."+filepath.Base(configPath)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("failed to create config file: %v", err)
+		return fmt.Errorf("failed to create temp config file: %w", err)
 	}
-	defer func() { _ = file.Close() }()
-	if err := file.Chmod(0o600); err != nil {
-		return fmt.Errorf("failed to restrict config file permissions: %v", err)
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if tmpFile != nil {
+			_ = tmpFile.Close()
+		}
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0o600); err != nil {
+		return fmt.Errorf("failed to restrict config file permissions: %w", err)
 	}
 
-	encoder := json.NewEncoder(file)
+	encoder := json.NewEncoder(tmpFile)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(c); err != nil {
-		return fmt.Errorf("failed to encode config file: %v", err)
+		return fmt.Errorf("failed to encode config file: %w", err)
 	}
+	if err := tmpFile.Sync(); err != nil {
+		return fmt.Errorf("failed to sync temp config file: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		tmpFile = nil
+		return fmt.Errorf("failed to close temp config file: %w", err)
+	}
+	tmpFile = nil
+
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		return fmt.Errorf("failed to rename temp config file: %w", err)
+	}
+	cleanup = false
 
 	return nil
 }

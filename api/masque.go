@@ -16,7 +16,6 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/yosida95/uritemplate/v3"
-	"golang.org/x/net/http2"
 )
 
 // PrepareTlsConfig creates a TLS configuration using the provided certificate and SNI (Server Name Indication).
@@ -238,15 +237,33 @@ func newHTTP2Client(baseTLSConfig *tls.Config, endpoint *net.TCPAddr, connectURI
 	tlsConfig.NextProtos = []string{"h2"}
 
 	if proxyURL == nil {
-		transport := &http2.Transport{
-			DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
-				dialer := &net.Dialer{}
+		directTLSConfig := tlsConfig.Clone()
+		prevVerify := directTLSConfig.VerifyConnection
+		directTLSConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if prevVerify != nil {
+				if err := prevVerify(state); err != nil {
+					return err
+				}
+			}
+			if state.NegotiatedProtocol != "h2" {
+				return fmt.Errorf("expected HTTP/2 ALPN negotiation, got %q", state.NegotiatedProtocol)
+			}
+			return nil
+		}
+
+		dialer := &net.Dialer{}
+		transport := &http.Transport{
+			ForceAttemptHTTP2:  true,
+			DisableKeepAlives:  true,
+			DisableCompression: true,
+			TLSClientConfig:    directTLSConfig,
+			DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				conn, err := dialer.DialContext(ctx, network, endpoint.String())
 				if err != nil {
 					return nil, err
 				}
 
-				tlsConn := tls.Client(conn, tlsConfig)
+				tlsConn := tls.Client(conn, directTLSConfig)
 				if err := tlsConn.HandshakeContext(ctx); err != nil {
 					_ = conn.Close()
 					return nil, err
@@ -264,6 +281,7 @@ func newHTTP2Client(baseTLSConfig *tls.Config, endpoint *net.TCPAddr, connectURI
 	transport := &http.Transport{
 		Proxy:              http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:  true,
+		DisableKeepAlives:  true,
 		DisableCompression: true,
 		TLSClientConfig:    tlsConfig,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {

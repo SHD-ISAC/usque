@@ -17,7 +17,14 @@ var registerCmd = &cobra.Command{
 	Long: "Registers a new account and enrolls a device key. Also makes sure that it switches to" +
 		" MASQUE mode. Saves the config to a file.",
 	Run: func(cmd *cobra.Command, args []string) {
-		if config.ConfigLoaded {
+		yes, err := cmd.Flags().GetBool("yes")
+		if err != nil {
+			log.Fatalf("Failed to get yes flag: %v", err)
+		}
+		if config.ConfigLoaded && !yes {
+			if !isInteractiveStdin() {
+				log.Fatalf("Config already exists; re-run with --yes to overwrite non-interactively")
+			}
 			fmt.Printf("You already have a config. Do you want to overwrite it? (y/n) ")
 			var response string
 			if _, err := fmt.Scanln(&response); err != nil {
@@ -86,16 +93,26 @@ var registerCmd = &cobra.Command{
 
 		log.Printf("Successful registration. Saving config...")
 
+		if len(updatedAccountData.Config.Peers) == 0 {
+			log.Fatalf("Registration succeeded but Cloudflare API returned no peer endpoints")
+		}
+		peer := updatedAccountData.Config.Peers[0]
+		endpointV4, err := parseEndpointHost(peer.Endpoint.V4)
+		if err != nil {
+			log.Fatalf("Failed to parse IPv4 endpoint: %v", err)
+		}
+		endpointV6, err := parseEndpointHost(peer.Endpoint.V6)
+		if err != nil {
+			log.Fatalf("Failed to parse IPv6 endpoint: %v", err)
+		}
+
 		config.AppConfig = config.Config{
-			PrivateKey: base64.StdEncoding.EncodeToString(privKey),
-			// TODO: proper endpoint parsing in utils
-			// strip :0
-			EndpointV4: updatedAccountData.Config.Peers[0].Endpoint.V4[:len(updatedAccountData.Config.Peers[0].Endpoint.V4)-2],
-			// strip [ from beginning and ]:0 from end
-			EndpointV6:     updatedAccountData.Config.Peers[0].Endpoint.V6[1 : len(updatedAccountData.Config.Peers[0].Endpoint.V6)-3],
+			PrivateKey:     base64.StdEncoding.EncodeToString(privKey),
+			EndpointV4:     endpointV4,
+			EndpointV6:     endpointV6,
 			EndpointH2V4:   config.DefaultEndpointH2V4,
 			EndpointH2V6:   config.DefaultEndpointH2V6,
-			EndpointPubKey: updatedAccountData.Config.Peers[0].PublicKey,
+			EndpointPubKey: peer.PublicKey,
 			ID:             updatedAccountData.ID,
 			AccessToken:    accountData.Token,
 			IPv4:           updatedAccountData.Config.Interface.Addresses.V4,
@@ -116,5 +133,6 @@ func init() {
 	registerCmd.Flags().StringP("name", "n", "", "device name")
 	registerCmd.Flags().String("jwt", "", "team token")
 	registerCmd.Flags().BoolP("accept-tos", "a", false, "accept Cloudflare TOS (not interactive setup)")
+	registerCmd.Flags().BoolP("yes", "y", false, "overwrite existing config without confirmation")
 	rootCmd.AddCommand(registerCmd)
 }
