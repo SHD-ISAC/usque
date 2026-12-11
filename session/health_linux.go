@@ -121,7 +121,7 @@ func tunnelDNS(ctx context.Context, iface, host string, family int) ([]netip.Add
 			if err != nil {
 				return nil, err
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			deadline, _ := attempt.Deadline()
 			_ = conn.SetDeadline(deadline)
 			query := make([]byte, 12)

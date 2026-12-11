@@ -376,8 +376,8 @@ func (s *splitDNS) upstream(ctx context.Context, query []byte, cn, tcp bool) ([]
 			if err != nil {
 				return nil, err
 			}
-			defer conn.Close()
-			stop := context.AfterFunc(attempt, func() { conn.Close() })
+			defer func() { _ = conn.Close() }()
+			stop := context.AfterFunc(attempt, func() { _ = conn.Close() })
 			defer stop()
 			deadline, _ := attempt.Deadline()
 			_ = conn.SetDeadline(deadline)
