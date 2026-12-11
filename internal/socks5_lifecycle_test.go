@@ -86,19 +86,19 @@ func controlAssociation(t *testing.T, s *SOCKS5Server) (net.Conn, *net.UDPAddr, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	c, err := net.Dial("tcp4", l.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	server, err := l.AcceptTCP()
 	if err != nil {
-		c.Close()
+		_ = c.Close()
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		remote := server.RemoteAddr().(*net.TCPAddr)
 		dstAddr := remote.IP.To4()
 		atyp := socks5.ATYPIPv4
@@ -114,14 +114,14 @@ func controlAssociation(t *testing.T, s *SOCKS5Server) (net.Conn, *net.UDPAddr, 
 			DstPort: []byte{byte(remote.Port >> 8), byte(remote.Port)},
 		})
 	}()
-	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	header := make([]byte, 10)
 	if _, err := io.ReadFull(c, header); err != nil {
-		c.Close()
+		_ = c.Close()
 		t.Fatal(err)
 	}
 	if header[0] != 5 || header[1] != 0 {
-		c.Close()
+		_ = c.Close()
 		t.Fatalf("bad reply: %x", header)
 	}
 	a := c.LocalAddr().(*net.TCPAddr)
@@ -138,15 +138,15 @@ func TestSOCKSUDPAssociationCloseReclaimsSilentRelays(t *testing.T) {
 		c, src, done := controlAssociation(t, s)
 		for n := 0; n < 64; n++ {
 			if err := s.UDPHandle(s.server, src, lifecycleDatagram(10000+n)); err != nil {
-				c.Close()
+				_ = c.Close()
 				t.Fatal(err)
 			}
 		}
 		if len(udpRelaySem) != 64 {
-			c.Close()
+			_ = c.Close()
 			t.Fatalf("slots=%d", len(udpRelaySem))
 		}
-		c.Close()
+		_ = c.Close()
 		select {
 		case err := <-done:
 			if err != nil {
@@ -466,14 +466,14 @@ func TestSOCKSUDPZeroSourceEndToEndIPv4AndIPv6(t *testing.T) {
 			socks5.DialUDP = func(string, string, string) (net.Conn, error) { return echoConn, nil }
 
 			ctrl, relayAddr := dialSOCKS5UDPAssociate(t, addr, tc.atyp, tc.dstAddr, 0)
-			defer ctrl.Close()
+			defer func() { _ = ctrl.Close() }()
 
 			// Ephemeral UDP socket has a distinct source port from the TCP control socket.
 			udpConn, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}, relayAddr)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer udpConn.Close()
+			defer func() { _ = udpConn.Close() }()
 			if udpConn.LocalAddr().(*net.UDPAddr).Port == ctrl.LocalAddr().(*net.TCPAddr).Port {
 				t.Fatal("expected ephemeral UDP port different from TCP control port")
 			}
@@ -519,9 +519,9 @@ func TestSOCKSUDPZeroSourceConcurrentClientsAndIPMismatch(t *testing.T) {
 	}
 
 	ctrlA, relayAddr := dialSOCKS5UDPAssociate(t, addr, socks5.ATYPIPv4, []byte{0, 0, 0, 0}, 0)
-	defer ctrlA.Close()
+	defer func() { _ = ctrlA.Close() }()
 	ctrlB, _ := dialSOCKS5UDPAssociate(t, addr, socks5.ATYPIPv4, []byte{0, 0, 0, 0}, 0)
-	defer ctrlB.Close()
+	defer func() { _ = ctrlB.Close() }()
 
 	// Mismatched client IP must be rejected without consuming pending associations.
 	wrongIP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 41111}
@@ -539,12 +539,12 @@ func TestSOCKSUDPZeroSourceConcurrentClientsAndIPMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udpA.Close()
+	defer func() { _ = udpA.Close() }()
 	udpB, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}, relayAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udpB.Close()
+	defer func() { _ = udpB.Close() }()
 
 	dg := socks5.NewDatagram(socks5.ATYPIPv4, []byte{8, 8, 8, 8}, []byte{0, 53}, []byte("pkt-a"))
 	// Multiple initial packets from udpA must claim only ctrlA and reuse 1 relay.
@@ -623,13 +623,13 @@ func TestSOCKS5ServerShutdownReclaimsActiveZeroSourceRelays(t *testing.T) {
 	socks5.DialUDP = func(string, string, string) (net.Conn, error) { return newSilentUDPConn(), nil }
 
 	ctrl, relayAddr := dialSOCKS5UDPAssociate(t, addr, socks5.ATYPIPv4, []byte{0, 0, 0, 0}, 0)
-	defer ctrl.Close()
+	defer func() { _ = ctrl.Close() }()
 
 	udpConn, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}, relayAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udpConn.Close()
+	defer func() { _ = udpConn.Close() }()
 
 	dg := socks5.NewDatagram(socks5.ATYPIPv4, []byte{203, 0, 113, 1}, []byte{byte(443 >> 8), byte(443 & 0xff)}, []byte("silent-quic"))
 	if _, err := udpConn.Write(dg.Bytes()); err != nil {

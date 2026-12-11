@@ -52,7 +52,7 @@ func activeDestinations(ct *netlink.Handle) map[netip.Addr]bool {
 				out[ip] = true
 			}
 		}
-		f.Close()
+		_ = f.Close()
 	}
 	if ct != nil {
 		for _, family := range []netlink.InetFamily{syscall.AF_INET, syscall.AF_INET6} {

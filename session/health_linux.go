@@ -213,7 +213,7 @@ func checkFamily(ctx context.Context, iface string, family int) (Health, error) 
 	if err != nil {
 		return Health{}, fmt.Errorf("TUN IPv%d HTTPS failed: %w", family, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Health{}, fmt.Errorf("trace HTTP %d", resp.StatusCode)
 	}

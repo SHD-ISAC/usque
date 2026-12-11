@@ -177,7 +177,7 @@ func fetchProbeBody(ctx context.Context, client *http.Client, url, check string)
 	if err != nil {
 		return nil, err
 	}
-	defer rsp.Body.Close()
+	defer func() { _ = rsp.Body.Close() }()
 	if rsp.StatusCode != http.StatusOK {
 		return nil, &probeHTTPError{check, rsp.StatusCode}
 	}

@@ -162,7 +162,7 @@ func startSplitDNSAt(parent context.Context, local netip.Addr, port int, router 
 	port = udp.LocalAddr().(*net.UDPAddr).Port
 	tcp, err := net.Listen("tcp4", net.JoinHostPort(local.String(), strconv.Itoa(port)))
 	if err != nil {
-		udp.Close()
+		_ = udp.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -179,7 +179,7 @@ func startSplitDNSAt(parent context.Context, local netip.Addr, port int, router 
 	return s, nil
 }
 
-func (s *splitDNS) closeSockets() { s.closeOnce.Do(func() { s.udp.Close(); s.tcp.Close() }) }
+func (s *splitDNS) closeSockets() { s.closeOnce.Do(func() { _ = s.udp.Close(); _ = s.tcp.Close() }) }
 func (s *splitDNS) Close()        { s.cancel(); s.closeSockets(); s.wg.Wait() }
 func (s *splitDNS) fail(err error) {
 	select {
@@ -282,21 +282,21 @@ func (s *splitDNS) serveTCP(ctx context.Context) {
 			return
 		}
 		if !s.allowed(conn.RemoteAddr()) {
-			conn.Close()
+			_ = conn.Close()
 			continue
 		}
 		select {
 		case s.sem <- struct{}{}:
 		default:
-			conn.Close()
+			_ = conn.Close()
 			continue
 		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
 			defer func() { <-s.sem }()
-			defer conn.Close()
-			stop := context.AfterFunc(ctx, func() { conn.Close() })
+			defer func() { _ = conn.Close() }()
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			defer stop()
 			for range 32 {
 				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))

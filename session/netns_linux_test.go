@@ -177,7 +177,7 @@ func TestNamespaceRouting(t *testing.T) {
 	_, _ = client.Write(query)
 	packet := make([]byte, 4096)
 	n, err := client.Read(packet)
-	client.Close()
+	_ = client.Close()
 	dns.Close()
 	if err != nil {
 		t.Fatal("per-link local DNS looped into TUN", err)

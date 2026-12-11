@@ -144,7 +144,7 @@ func TestSplitDNSUDPAndTCPInstallBeforeReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
+	defer func() { _ = udp.Close() }()
 	_ = udp.SetDeadline(time.Now().Add(time.Second))
 	q := makeQuery("www.baidu.com")
 	_, _ = udp.Write(q)
@@ -160,7 +160,7 @@ func TestSplitDNSUDPAndTCPInstallBeforeReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tcp.Close()
+	defer func() { _ = tcp.Close() }()
 	_ = tcp.SetDeadline(time.Now().Add(time.Second))
 	q = makeQuery("outside.example")
 	packet := binary.BigEndian.AppendUint16(nil, uint16(len(q)))

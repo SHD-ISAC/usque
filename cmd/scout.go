@@ -79,25 +79,25 @@ func newScoutCommand() *cobra.Command {
 			}
 			ctx, stop := scoutSignalContext(cmd.Context())
 			defer stop()
-			fmt.Fprintf(cmd.ErrOrStderr(), "Probing %d targets; profile=%s, SNI=%s, attempts=%d, workers=%d, timeout=%s per full attempt\nOriginal public-key pin enforced. Direct endpoint dialing; no API registration or relay.\n", len(candidates), targets.Profile, name, options.Attempts, options.Workers, options.Timeout)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Probing %d targets; profile=%s, SNI=%s, attempts=%d, workers=%d, timeout=%s per full attempt\nOriginal public-key pin enforced. Direct endpoint dialing; no API registration or relay.\n", len(candidates), targets.Profile, name, options.Attempts, options.Workers, options.Timeout)
 			completed := 0
 			results, scanErr := scout.Scan(ctx, candidates, options, engine.Probe, func(r scout.Result) {
 				completed++
 				status, stage, check, detail := scoutResultDetails(r)
-				fmt.Fprintf(cmd.ErrOrStderr(), "[%d/%d] %s %-5s %d/%d %s stage=%s check=%s\n", completed, len(candidates), r.Target.Endpoint, r.Target.Transport, r.Successes, len(r.Attempts), status, stage, check)
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "[%d/%d] %s %-5s %d/%d %s stage=%s check=%s\n", completed, len(candidates), r.Target.Endpoint, r.Target.Transport, r.Successes, len(r.Attempts), status, stage, check)
 				if detail != "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", detail)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", detail)
 				}
 			})
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "ENDPOINT\tTRANSPORT\tOK/TRIES\tMEDIAN ms\tCOUNTRY\tCOLO\tSTATUS\tSTAGE\tCHECK")
+			_, _ = fmt.Fprintln(w, "ENDPOINT\tTRANSPORT\tOK/TRIES\tMEDIAN ms\tCOUNTRY\tCOLO\tSTATUS\tSTAGE\tCHECK")
 			for _, r := range results {
 				country, colo := "-", "-"
 				if r.Location != nil {
 					country, colo = r.Location.Country, r.Location.Colo
 				}
 				status, stage, check, _ := scoutResultDetails(r)
-				fmt.Fprintf(w, "%s\t%s\t%d/%d\t%.1f\t%s\t%s\t%s\t%s\t%s\n", r.Target.Endpoint, r.Target.Transport, r.Successes, len(r.Attempts), r.MedianMS, country, colo, status, stage, check)
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%d/%d\t%.1f\t%s\t%s\t%s\t%s\t%s\n", r.Target.Endpoint, r.Target.Transport, r.Successes, len(r.Attempts), r.MedianMS, country, colo, status, stage, check)
 			}
 			if err := w.Flush(); err != nil {
 				return err
@@ -112,7 +112,7 @@ func newScoutCommand() *cobra.Command {
 				if err := scout.WriteNewFile(reportPath, append(body, '\n')); err != nil {
 					return fmt.Errorf("write new report: %w", err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Report: %s\n", reportPath)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Report: %s\n", reportPath)
 			}
 			if scanErr != nil {
 				return scanErr
@@ -121,7 +121,7 @@ func newScoutCommand() *cobra.Command {
 				return fmt.Errorf("no candidate passed pinned CONNECT-IP and tunneled HTTPS; inspect --output-report for individual failures; no config copy created")
 			}
 			best := results[0].Target
-			fmt.Fprintf(cmd.OutOrStdout(), "Best verified candidate: %s %s\n", best.Transport, best.Endpoint)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Best verified candidate: %s %s\n", best.Transport, best.Endpoint)
 			if copyPath != "" {
 				body, err := scout.SelectedConfig(original, best)
 				if err != nil {
@@ -144,9 +144,9 @@ func newScoutCommand() *cobra.Command {
 				if cfg.IPv4 == "" {
 					dns = "2606:4700:4700::1111"
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "New config copy (0600): %s\nTest with:\nenv -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy usque -c %s socks -b 127.0.0.1 -p 10810 -s %s -P %d%s --dns %s --always-reconnect\n", copyPath, scoutShellQuote(copyPath), scoutShellQuote(name), best.Endpoint.Port(), flags, dns)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "New config copy (0600): %s\nTest with:\nenv -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy usque -c %s socks -b 127.0.0.1 -p 10810 -s %s -P %d%s --dns %s --always-reconnect\n", copyPath, scoutShellQuote(copyPath), scoutShellQuote(name), best.Endpoint.Port(), flags, dns)
 			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "To save a candidate, run scout with --write-config NEWFILE. The original config is never overwritten.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "To save a candidate, run scout with --write-config NEWFILE. The original config is never overwritten.")
 			}
 			return nil
 		},

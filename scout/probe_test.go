@@ -111,7 +111,7 @@ func TestHTTP2ProbeDialsSelectedIPAndReports400(t *testing.T) {
 }
 
 func TestHTTP2RejectsDifferentEndpointKey(t *testing.T) {
-	engine, target := h2TestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("untrusted peer reached CONNECT") }))
+	_, target := h2TestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("untrusted peer reached CONNECT") }))
 	other, _ := testRegistration(t)
 	engine, err := NewEngine(other, DefaultSNI("team"), 0)
 	if err != nil {

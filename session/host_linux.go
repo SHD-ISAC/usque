@@ -191,7 +191,7 @@ func ReadConfig(path string, owner int) (Config, []byte, error) {
 		return cfg, nil, err
 	}
 	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return cfg, nil, err
@@ -270,7 +270,7 @@ func (h *Host) Preflight(ctx context.Context, cfg Config, excludePIDs ...int) er
 	}
 	for _, f := range strings.Fields(string(domains)) {
 		if f == "~." {
-			return fmt.Errorf("another DNS setting already owns ~.")
+			return fmt.Errorf("the ~. domain is already owned by another DNS setting")
 		}
 	}
 	links, err := h.ip(ctx, 4, "link", "show")
@@ -385,7 +385,7 @@ func (h *Host) writeJSON(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if _, err = f.Write(append(data, '\n')); err == nil {
 		err = f.Sync()
 	}
@@ -406,7 +406,7 @@ func (h *Host) readJSON(name string, v any) error {
 		return err
 	}
 	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return err
