@@ -188,7 +188,7 @@ func notify(message string) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_, err = conn.Write([]byte(message))
 	return err
 }
