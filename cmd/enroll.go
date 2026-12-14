@@ -43,6 +43,20 @@ var enrollCmd = &cobra.Command{
 			log.Fatalf("Failed to get regen-key: %v", err)
 		}
 
+		yes, err := cmd.Flags().GetBool("yes")
+		if err != nil {
+			log.Fatalf("Failed to get yes flag: %v", err)
+		}
+
+		keyTypeName, err := cmd.Flags().GetString("key-type")
+		if err != nil {
+			log.Fatalf("Failed to get key-type: %v", err)
+		}
+		keyType, err := internal.LookupKeyType(keyTypeName)
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+
 		log.Printf("Enrolling device key...")
 
 		var (
@@ -53,7 +67,7 @@ var enrollCmd = &cobra.Command{
 	retry:
 		if regenKey {
 			log.Printf("Regenerating key pair...")
-			privKeyBytes, publicKey, err = internal.GenerateEcKeyPair()
+			privKeyBytes, publicKey, err = internal.GenerateEcKeyPairFor(keyType.Name)
 			if err != nil {
 				log.Fatalf("Failed to generate key pair: %v", err)
 			}
@@ -61,6 +75,12 @@ var enrollCmd = &cobra.Command{
 			privKey, err := config.AppConfig.GetEcPrivateKey()
 			if err != nil {
 				log.Fatalf("Failed to get private key: %v", err)
+			}
+
+			// the existing key decides the type, --key-type only applies to new keys
+			keyType, err = internal.KeyTypeOf(privKey.Curve)
+			if err != nil {
+				log.Fatalf("Unsupported private key in config: %v", err)
 			}
 
 			publicKey, err = x509.MarshalPKIXPublicKey(&privKey.PublicKey)
@@ -74,42 +94,49 @@ var enrollCmd = &cobra.Command{
 			}
 		}
 
+		keyType.WarnIfUnofficial()
 		accountData, err := api.EnrollKey(config.AppConfig.ID, config.AppConfig.AccessToken, publicKey, deviceName)
 		if err != nil {
-			var apiErr models.APIError
-			if !regenKey && errors.As(err, &apiErr) && apiErr.HasErrorCode(models.InvalidPublicKey) {
-				if !isInteractiveStdin() {
-					log.Fatalf("Invalid public key detected; re-run with --regen-key to regenerate")
-				}
-				fmt.Print("Invalid public key detected. Regenerate key? (y/n): ")
+			var apiErr *models.APIError
+			var apiErrVal models.APIError
+			hasInvalidKey := (errors.As(err, &apiErr) && apiErr != nil && apiErr.HasErrorCode(models.InvalidPublicKey)) ||
+				(errors.As(err, &apiErrVal) && apiErrVal.HasErrorCode(models.InvalidPublicKey))
+			if hasInvalidKey && !regenKey {
+				if !yes {
+					if !isInteractiveStdin() {
+						log.Fatalf("Invalid public key detected; re-run with --regen-key or --yes in non-interactive mode")
+					}
+					fmt.Print("Invalid public key detected. Regenerate key? (y/n): ")
 
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					log.Fatalf("Failed to read user input: %v", err)
-				}
+					var response string
+					if _, err := fmt.Scanln(&response); err != nil {
+						log.Fatalf("Failed to read user input: %v", err)
+					}
 
-				if response == "y" {
-					regenKey = true
-					goto retry
+					if response != "y" && response != "Y" {
+						log.Fatalf("Enrollment aborted by user. %v", err)
+					}
 				}
-				log.Fatalf("Enrollment aborted by user. %v", apiErr)
+				regenKey = true
+				goto retry
+			} else {
+				log.Fatalf("Failed to enroll key: %v", err)
 			}
-			log.Fatalf("Failed to enroll key: %v", err)
 		}
 
 		log.Printf("Successful registration. Saving config...")
 
 		if len(accountData.Config.Peers) == 0 {
-			log.Fatalf("Enrollment succeeded but Cloudflare API returned no peer endpoints")
+			log.Fatalf("Failed to enroll key: enrollment response missing peer configuration")
 		}
-		peer := accountData.Config.Peers[0]
-		endpointV4, err := parseEndpointHost(peer.Endpoint.V4)
+
+		endpointV4, err := parseEndpointHost(accountData.Config.Peers[0].Endpoint.V4)
 		if err != nil {
-			log.Fatalf("Failed to parse IPv4 endpoint: %v", err)
+			log.Fatalf("Failed to parse IPv4 endpoint from response: %v", err)
 		}
-		endpointV6, err := parseEndpointHost(peer.Endpoint.V6)
+		endpointV6, err := parseEndpointHost(accountData.Config.Peers[0].Endpoint.V6)
 		if err != nil {
-			log.Fatalf("Failed to parse IPv6 endpoint: %v", err)
+			log.Fatalf("Failed to parse IPv6 endpoint from response: %v", err)
 		}
 
 		h2v4 := config.AppConfig.EndpointH2V4
@@ -123,7 +150,7 @@ var enrollCmd = &cobra.Command{
 			EndpointV6:     endpointV6,
 			EndpointH2V4:   h2v4,
 			EndpointH2V6:   config.AppConfig.EndpointH2V6,
-			EndpointPubKey: peer.PublicKey,
+			EndpointPubKey: accountData.Config.Peers[0].PublicKey,
 			ID:             accountData.ID,
 			AccessToken:    config.AppConfig.AccessToken,
 			IPv4:           accountData.Config.Interface.Addresses.V4,
@@ -140,6 +167,8 @@ var enrollCmd = &cobra.Command{
 
 func init() {
 	enrollCmd.Flags().StringP("name", "n", "", "Rename device a given name")
+	enrollCmd.Flags().String("key-type", internal.DefaultKeyType, "key type for a regenerated key ("+internal.KeyTypeNames()+"), anything but the default is usque only, see README. An existing key keeps its type")
 	enrollCmd.Flags().BoolP("regen-key", "r", false, "Regenerate the key pair")
+	enrollCmd.Flags().BoolP("yes", "y", false, "Automatically accept prompts (e.g. regenerate key)")
 	rootCmd.AddCommand(enrollCmd)
 }
