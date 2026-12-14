@@ -84,10 +84,11 @@ func TestNewHTTP2ClientClosesConnectionWhenDisableKeepAlives(t *testing.T) {
 	}
 
 	endpoint := srv.Listener.Addr().(*net.TCPAddr)
-	client, err := newHTTP2Client(baseTLS, endpoint, "https://consumer-masque.cloudflareclient.com/")
+	client, closeH2, err := newHTTP2Client(baseTLS, endpoint, "https://consumer-masque.cloudflareclient.com/")
 	if err != nil {
 		t.Fatalf("newHTTP2Client: %v", err)
 	}
+	defer closeH2()
 
 	resp, err := client.Get("https://consumer-masque.cloudflareclient.com/test")
 	if err != nil {
@@ -117,10 +118,11 @@ func TestNewHTTP2ClientRejectsNonH2ALPN(t *testing.T) {
 		InsecureSkipVerify: true,
 	}
 	endpoint := srv.Listener.Addr().(*net.TCPAddr)
-	client, err := newHTTP2Client(baseTLS, endpoint, "https://consumer-masque.cloudflareclient.com/")
+	client, closeH2, err := newHTTP2Client(baseTLS, endpoint, "https://consumer-masque.cloudflareclient.com/")
 	if err != nil {
 		t.Fatalf("newHTTP2Client: %v", err)
 	}
+	defer closeH2()
 
 	resp, err := client.Get("https://consumer-masque.cloudflareclient.com/test")
 	if err == nil {
