@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -285,10 +286,11 @@ func TestSOCKS5ServerShutdownReclaimsActiveZeroSourceRelays(t *testing.T) {
 		return registeredCount(s) == 0
 	})
 
-	// RunnerGroup.Wait() itself sleeps 3s before returning after listeners close.
+	// RunnerGroup.Wait() itself sleeps 3s before returning after listeners close
+	// and serializes Start/Stop errors as JSON rather than wrapping net.ErrClosed.
 	select {
 	case err := <-errCh:
-		if err != nil && !errors.Is(err, net.ErrClosed) {
+		if err != nil && !errors.Is(err, net.ErrClosed) && !strings.Contains(err.Error(), net.ErrClosed.Error()) {
 			t.Fatalf("Start returned unexpected error after Shutdown: %v", err)
 		}
 	case <-time.After(5 * time.Second):
