@@ -287,7 +287,10 @@ func TestSOCKS5ServerShutdownReclaimsActiveZeroSourceRelays(t *testing.T) {
 
 	// RunnerGroup.Wait() itself sleeps 3s before returning after listeners close.
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("Start returned unexpected error after Shutdown: %v", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Start did not return after Shutdown")
 	}

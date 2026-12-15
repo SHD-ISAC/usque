@@ -14,7 +14,6 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/yosida95/uritemplate/v3"
-	"golang.org/x/net/http2"
 )
 
 type packetConn interface {
@@ -137,8 +136,17 @@ func dialHTTP2(ctx context.Context, target Target, baseTLS *tls.Config) (*sessio
 		_ = raw.Close()
 		return nil, fmt.Errorf("endpoint did not negotiate h2")
 	}
-	tr := &http2.Transport{}
-	cc, err := tr.NewClientConn(tlsConn)
+	var protos http.Protocols
+	protos.SetHTTP2(true)
+	tr := &http.Transport{
+		Protocols:          &protos,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+	cc, err := tr.NewClientConn(ctx, "https", target.Endpoint.String())
 	if err != nil {
 		stop()
 		_ = raw.Close()

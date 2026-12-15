@@ -162,7 +162,10 @@ func (s *Selector) firstSuccess(ctx context.Context, targets []Target) (Target, 
 				case <-attempt.Done():
 					err = attempt.Err()
 					select {
-					case <-done:
+					case probeErr := <-done:
+						if err == nil {
+							err = probeErr
+						}
 					case <-time.After(time.Second):
 						err = ErrProbeStalled
 					}
