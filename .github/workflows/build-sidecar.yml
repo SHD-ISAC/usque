@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - sidecar-masque-v1
+      - sidecar-masque-v5-verify
     tags:
       - "sidecar-*"
   workflow_dispatch:
@@ -144,7 +145,7 @@ jobs:
           elif [[ "${SHOULD_PUBLISH}" == "true" && -n "${RELEASE_TAG}" ]]; then
             version="${RELEASE_TAG}"
           else
-            version="v4.2.1-sidecar+${GITHUB_SHA:0:12}"
+            version="v5.0.0-sidecar+${GITHUB_SHA:0:12}"
           fi
 
           bin_name="usque-linux-${{ matrix.arch }}"
