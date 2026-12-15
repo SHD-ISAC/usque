@@ -678,8 +678,7 @@ Because Cloudflare's implementation isn't exactly RFC 9484 compliant and it's no
 
 Obviously I didn't plan to name it `warp`, `cloudflare` or anything similar to reduce conflicts or to make users knock on the wrong doors for support because of my faulty implementation attempts.
 
-Since the underlying technology is MASQUE, I wanted to come up with something short, memorable and unique, but still related to the underlying technology. I had a fun 4 years of Latin in school, so you could say — I figured the perfect name would be `usque`. Wait: oops! Line 681 check:
-If I can trust my rusty memory, it means `all the way`. I thought it was a good fit, because it is a tool that tunnels all the way to the Cloudflare network. We also go a long way until this becomes stable. You get the idea... 😊  It is also (hopefully) unique enough to not conflict with other projects.
+Since the underlying technology is MASQUE, I wanted to come up with something short, memorable and unique, but still related to the underlying technology. I had a fun 4 years of Latin in school, so I figured the perfect name would be `usque`. If I can trust my rusty memory, it means `all the way`. I thought it was a good fit, because it is a tool that tunnels all the way to the Cloudflare network. We also go a long way until this becomes stable. You get the idea... 😊  It is also (hopefully) unique enough to not conflict with other projects.
 
 ## Contributing
 
