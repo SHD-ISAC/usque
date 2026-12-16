@@ -47,7 +47,7 @@ type testPackets struct {
 	onWrite func(int32) ([]byte, error)
 }
 
-func (p *testPackets) ReadPacket([]byte, bool) (int, error) { <-p.closed; return 0, io.EOF }
+func (p *testPackets) ReadPacket([]byte) (int, error) { <-p.closed; return 0, io.EOF }
 func (p *testPackets) WritePacket([]byte) ([]byte, error) {
 	n := p.writes.Add(1)
 	if p.onWrite != nil {

@@ -267,12 +267,12 @@ func TestAuthenticatedPacketRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			packet := []byte{0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0, 172, 16, 0, 2, 1, 1, 1, 1}
+			packet := []byte{0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0xcc, 0xc5, 172, 16, 0, 2, 1, 1, 1, 1}
 			if _, err := s.packets.WritePacket(packet); err != nil {
 				t.Fatal(err)
 			}
 			buf := make([]byte, 1280)
-			n, err := s.packets.ReadPacket(buf, true)
+			n, err := s.packets.ReadPacket(buf)
 			if err != nil {
 				t.Fatal(err)
 			}

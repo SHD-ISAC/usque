@@ -5,12 +5,14 @@ package session
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -154,15 +156,34 @@ func startSplitDNS(parent context.Context, local netip.Addr, router *cnRouter, d
 	return startSplitDNSAt(parent, local, cnDNSPort, router, data, servers, nil)
 }
 
-func startSplitDNSAt(parent context.Context, local netip.Addr, port int, router *cnRouter, data *CNData, servers []netip.AddrPort, exchange func(context.Context, []byte, bool, bool) ([]byte, error)) (*splitDNS, error) {
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IP(local.AsSlice()), Port: port})
-	if err != nil {
-		return nil, fmt.Errorf("bind local split DNS: %w", err)
+func bindSplitDNSListeners(local netip.Addr, port int) (*net.UDPConn, net.Listener, error) {
+	attempts := 1
+	if port == 0 {
+		attempts = 16
 	}
-	port = udp.LocalAddr().(*net.UDPAddr).Port
-	tcp, err := net.Listen("tcp4", net.JoinHostPort(local.String(), strconv.Itoa(port)))
-	if err != nil {
+	var lastErr error
+	for range attempts {
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IP(local.AsSlice()), Port: port})
+		if err != nil {
+			return nil, nil, fmt.Errorf("bind local split DNS: %w", err)
+		}
+		boundPort := udp.LocalAddr().(*net.UDPAddr).Port
+		tcp, err := net.Listen("tcp4", net.JoinHostPort(local.String(), strconv.Itoa(boundPort)))
+		if err == nil {
+			return udp, tcp, nil
+		}
 		_ = udp.Close()
+		lastErr = err
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			break
+		}
+	}
+	return nil, nil, lastErr
+}
+
+func startSplitDNSAt(parent context.Context, local netip.Addr, port int, router *cnRouter, data *CNData, servers []netip.AddrPort, exchange func(context.Context, []byte, bool, bool) ([]byte, error)) (*splitDNS, error) {
+	udp, tcp, err := bindSplitDNSListeners(local, port)
+	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)

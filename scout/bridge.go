@@ -101,7 +101,7 @@ func (b *packetBridge) inbound() {
 	defer close(b.inDone)
 	buf := make([]byte, 65535)
 	for b.ctx.Err() == nil {
-		n, err := b.session.packets.ReadPacket(buf, true)
+		n, err := b.session.packets.ReadPacket(buf)
 		if err != nil {
 			b.cancel(fmt.Errorf("read tunnel packet: %w", err))
 			return

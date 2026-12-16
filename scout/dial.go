@@ -14,11 +14,10 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/yosida95/uritemplate/v3"
-	"golang.org/x/net/http2"
 )
 
 type packetConn interface {
-	ReadPacket([]byte, bool) (int, error)
+	ReadPacket([]byte) (int, error)
 	WritePacket([]byte) ([]byte, error)
 	Close() error
 }
@@ -91,7 +90,16 @@ func dialSession(ctx context.Context, target Target, baseTLS *tls.Config, initia
 	}
 	stop := context.AfterFunc(ctx, closeTransport)
 	hconn := tr.NewClientConn(conn)
-	ip, rsp, err := connectip.Dial(ctx, hconn, uritemplate.MustNew(internal.ConnectURI), "cf-connect-ip", http.Header{"User-Agent": []string{""}}, true)
+	req, err := connectip.NewRequest(ctx, uritemplate.MustNew(internal.ConnectURI))
+	if err != nil {
+		stop()
+		closeTransport()
+		return nil, err
+	}
+	req.SetProtocol("cf-connect-ip")
+	req.SetIgnoreExtendedConnect(true)
+	req.Header()["User-Agent"] = []string{""}
+	ip, rsp, err := connectip.NewClientConn(hconn).Dial(req)
 	if err != nil {
 		stop()
 		closeTransport()
@@ -100,6 +108,7 @@ func dialSession(ctx context.Context, target Target, baseTLS *tls.Config, initia
 		}
 		return nil, err
 	}
+	ip.SetAllowAnyRoute(true)
 	return &session{packets: ip, close: func() {
 		stop()
 		// Closing the transport first also unblocks a pending packet write.
@@ -127,8 +136,17 @@ func dialHTTP2(ctx context.Context, target Target, baseTLS *tls.Config) (*sessio
 		_ = raw.Close()
 		return nil, fmt.Errorf("endpoint did not negotiate h2")
 	}
-	tr := &http2.Transport{}
-	cc, err := tr.NewClientConn(tlsConn)
+	var protos http.Protocols
+	protos.SetHTTP2(true)
+	tr := &http.Transport{
+		Protocols:          &protos,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+	cc, err := tr.NewClientConn(ctx, "https", target.Endpoint.String())
 	if err != nil {
 		stop()
 		_ = raw.Close()
@@ -146,6 +164,7 @@ func dialHTTP2(ctx context.Context, target Target, baseTLS *tls.Config) (*sessio
 		}
 		return nil, err
 	}
+	ip.SetAllowAnyRoute(true)
 	return &session{packets: ip, close: func() {
 		stop()
 		_ = raw.Close()
